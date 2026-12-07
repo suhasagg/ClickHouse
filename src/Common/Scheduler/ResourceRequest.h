@@ -107,6 +107,9 @@ public:
         /// back out — otherwise the query is charged for service it never received, delaying its
         /// future requests. Zero for the other algorithms.
         double vruntime_increment = 0.0;
+
+        /// Monotonic enqueue timestamp, retained across algorithm changes.
+        UInt64 enqueued_at_ns = 0;
     } scheduling;
 
     /// Scheduler nodes to be notified on consumption finish
@@ -136,6 +139,7 @@ public:
         scheduling.key = {0.0, 0};
         scheduling.priority = {};
         scheduling.vruntime_increment = 0.0;
+        scheduling.enqueued_at_ns = 0;
         // Note that the intrusive hooks are reset independently (by their intrusive containers)
     }
 
@@ -174,6 +178,12 @@ private:
     boost::intrusive::list_member_hook<> enqueued_hook;
     using EnqueuedHook = boost::intrusive::member_hook<ResourceRequest, boost::intrusive::list_member_hook<>, &ResourceRequest::enqueued_hook>;
     using EnqueuedList = boost::intrusive::list<ResourceRequest, EnqueuedHook>;
+
+    /// Arrival order for introspection, independent of the scheduling algorithm.
+    /// Accessed only under the owning RequestQueue mutex.
+    boost::intrusive::list_member_hook<> arrival_hook;
+    using ArrivalHook = boost::intrusive::member_hook<ResourceRequest, boost::intrusive::list_member_hook<>, &ResourceRequest::arrival_hook>;
+    using ArrivalList = boost::intrusive::list<ResourceRequest, ArrivalHook>;
 
     /// For an intrusive ordered set of enqueued requests (the `fair` and `las` schedulers).
     /// A request is in at most one of the two containers (list or set) at a time.

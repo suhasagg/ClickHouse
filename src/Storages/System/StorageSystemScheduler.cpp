@@ -10,6 +10,7 @@
 #include <Common/Scheduler/IResourceManager.h>
 #include <Common/Scheduler/Nodes/TimeShared/FairPolicy.h>
 #include <Common/Scheduler/Nodes/TimeShared/PriorityPolicy.h>
+#include <Common/Scheduler/Nodes/TimeShared/RequestQueue.h>
 #include <Common/Scheduler/Nodes/TimeShared/SemaphoreConstraint.h>
 #include <Common/Scheduler/Nodes/TimeShared/ThrottlerConstraint.h>
 #include <Common/Scheduler/Nodes/SpaceShared/AllocationLimit.h>
@@ -162,6 +163,9 @@ ColumnsDescription StorageSystemScheduler::getColumnsDescription()
         {"pending", std::make_shared<DataTypeNullable>(std::make_shared<DataTypeUInt64>()),
             "For `allocation_queue` nodes only. The current number of pending resource allocations in this node."
         },
+        {"oldest_pending_request_age_microseconds", std::make_shared<DataTypeNullable>(std::make_shared<DataTypeUInt64>()),
+            "For `request_queue` nodes only. Age of the oldest currently pending request in microseconds, or zero if empty."
+        },
     };
 }
 
@@ -217,6 +221,7 @@ void StorageSystemScheduler::fillData(MutableColumns & res_columns, ContextPtr c
         Field soft_limit;
         Field rejects;
         Field pending;
+        Field oldest_pending_request_age_microseconds;
 
         if (auto * ptr = dynamic_cast<ITimeSharedNode *>(node))
         {
@@ -282,6 +287,9 @@ void StorageSystemScheduler::fillData(MutableColumns & res_columns, ContextPtr c
             pending = ptr->getPending();
         }
 
+        if (auto * ptr = dynamic_cast<RequestQueue *>(node))
+            oldest_pending_request_age_microseconds = ptr->getOldestPendingRequestAgeMicroseconds();
+
         res_columns[i++]->insert(is_active);
         res_columns[i++]->insert(active_children);
         res_columns[i++]->insert(dequeued_requests);
@@ -321,6 +329,7 @@ void StorageSystemScheduler::fillData(MutableColumns & res_columns, ContextPtr c
         res_columns[i++]->insert(soft_limit);
         res_columns[i++]->insert(rejects);
         res_columns[i++]->insert(pending);
+        res_columns[i++]->insert(oldest_pending_request_age_microseconds);
     });
 }
 

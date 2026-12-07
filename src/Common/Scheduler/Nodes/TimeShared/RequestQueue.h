@@ -570,6 +570,8 @@ public:
         }
 
         algo->push(request);
+        request->scheduling.enqueued_at_ns = clock_gettime_ns();
+        arrivals.push_back(*request);
         queue_cost += request->cost;
         bool was_empty = total_requests == 0;
         total_requests++;
@@ -591,6 +593,7 @@ public:
         // stamped from its classifier link at enqueue. The declared cost is the estimate now that the
         // request is served; `finish()` corrects it to real cost later. Unread by `fifo`/`priority`.
         request->scheduling.state->attained_cost.fetch_add(request->scheduling.cost, std::memory_order_relaxed);
+        arrivals.erase(arrivals.iterator_to(*request));
         queue_cost -= request->cost;
         chassert(total_requests > 0);
         total_requests--;
@@ -611,6 +614,7 @@ public:
             return false; // Any request should already be failed or executed
         if (!algo->erase(request))
             return false;
+        arrivals.erase(arrivals.iterator_to(*request));
         queue_cost -= request->cost;
         chassert(total_requests > 0);
         total_requests--;
@@ -633,6 +637,7 @@ public:
             std::lock_guard lock(mutex);
             is_not_usable = true;
             algo->pullAll(requests_to_fail);
+            arrivals.clear();
             queue_cost = 0;
             total_requests = 0;
             cancelActivation();
@@ -661,6 +666,7 @@ public:
             {
                 ResourceRequest * request = algo->popWorst();
                 chassert(request);
+                arrivals.erase(arrivals.iterator_to(*request));
                 queue_cost -= request->cost;
                 total_requests--;
                 incrementCounter(rejected_requests);
@@ -703,6 +709,17 @@ public:
             pending.pop_front(); // `fifo` links the request through the same hook
             algo->push(&request);
         }
+    }
+
+    /// Age of the oldest still-pending request, not the next request to run.
+    /// A caller-provided timestamp also permits deterministic boundary tests.
+    UInt64 getOldestPendingRequestAgeMicroseconds(UInt64 now_ns = clock_gettime_ns()) const
+    {
+        std::lock_guard lock(mutex);
+        if (arrivals.empty())
+            return 0;
+        const auto enqueued = arrivals.front().scheduling.enqueued_at_ns;
+        return now_ns > enqueued ? (now_ns - enqueued) / 1000 : 0;
     }
 
     SchedulerAlgorithm getScheduler() const
@@ -785,6 +802,7 @@ private:
     Int64 max_queued;
     SchedulerAlgorithm algorithm;
     ISchedulingAlgorithm * algo;
+    ResourceRequest::ArrivalList arrivals;
     ResourceCost queue_cost = 0;
     size_t total_requests = 0;
     bool is_not_usable = false;
