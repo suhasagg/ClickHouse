@@ -102,6 +102,41 @@ struct Fixture
 
 }
 
+TEST(RequestQueue, OldestPendingAgeTracksArrivalAcrossAlgorithms)
+{
+    for (auto algorithm : {SchedulerAlgorithm::Fifo, SchedulerAlgorithm::Fair, SchedulerAlgorithm::Las, SchedulerAlgorithm::Priority})
+    {
+        Fixture f(algorithm);
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(), 0);
+        auto * a = f.makeQuery();
+        auto * b = f.makeQuery();
+        auto * first = f.enqueue(1, a);
+        auto * second = f.enqueue(2, b);
+        auto now = second->scheduling.enqueued_at_ns + 2000000;
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(now),
+            (now - first->scheduling.enqueued_at_ns) / 1000);
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(first->scheduling.enqueued_at_ns), 0);
+
+        // Changing ordering must not reset enqueue times.
+        f.queue->setScheduler(algorithm == SchedulerAlgorithm::Priority ? SchedulerAlgorithm::Fifo : SchedulerAlgorithm::Priority);
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(now),
+            (now - first->scheduling.enqueued_at_ns) / 1000);
+        ASSERT_TRUE(f.queue->cancelRequest(first));
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(now), 2000);
+        EXPECT_EQ(f.dequeueIds(), (std::vector<int>{2}));
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(now), 0);
+
+        f.enqueue(3, a);
+        f.enqueue(4, b);
+        f.queue->updateQueueLimit(0);
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(), 0);
+        f.queue->updateQueueLimit(1);
+        f.enqueue(5, a);
+        f.queue->purgeQueue();
+        EXPECT_EQ(f.queue->getOldestPendingRequestAgeMicroseconds(), 0);
+    }
+}
+
 /// fifo: first-come-first-served regardless of query identity.
 TEST(RequestQueue, FifoOrder)
 {
